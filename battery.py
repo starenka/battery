@@ -1,75 +1,134 @@
 #!/usr/bin/env python
-import curses, argparse, sys
+import curses
+import argparse
+import sys
+import time
+import threading
+import itertools
+import Queue
 
 import pygame
-from utils import load_banks
 
-parser = argparse.ArgumentParser('Battery - a simple CLI & headless rompler')
-parser.add_argument('-b', '--bank-kit', action='store', dest='bank_kit', default='default')
-args = parser.parse_args()
+from utils import load_banks
+import cui
+
 
 VERSION = 0.2
 # That's all what MaKeyMaKey has in stock setting, except 'SPC' and 'w'
 AVAILABLE_KEYS = 'LEFT RIGHT DOWN UP a s d f g h j'.split()
 KEYS = dict(
-    [(key, getattr(curses, 'KEY_%s' % key, ord(key[0]))) for key in AVAILABLE_KEYS])
-
-# We need to init mixer before pygame initializations, smaller buffer should avoid lags
-pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
-pygame.init()
-pygame.mixer.set_num_channels(8 * len(KEYS)) # Get 8 channels for each key
-
-banks, banks_iter = load_banks(args.bank_kit)
-if not banks and not banks_iter:
-    sys.exit('Can\'t load bank kit file "%s". Are you sure about this?' % args.bank_kit)
-curr_bank, curr_bank_nr, reverse = banks_iter.next(), 1, False
-
-# init curses
-screen = curses.initscr()
-curses.noecho()
-curses.curs_set(0)
-screen.keypad(1)
-LINES, COLS = screen.getmaxyx()
-
-def bank_flash(curr_bank_nr):
-    screen.addstr(1, 0, 'Bank: #%s' % (str(curr_bank_nr).zfill(2)), curses.A_REVERSE)
-    for line, kv in enumerate(sorted(banks[curr_bank_nr - 1].iteritems()), 4):
-        screen.insstr(line, 0, '%s%s' % (' ' * (7 - len(kv[0])), kv[1]['sample'][:-4].ljust(COLS - 1)))
-        screen.insstr(line, 0, kv[0], curses.A_REVERSE)
+    [(getattr(curses, 'KEY_%s' % key, ord(key[0])), key) for key in AVAILABLE_KEYS])
 
 
-def help_item(key, help, row=0):
-    screen.insstr(LINES - 1 - row, 0, ' %s\t' % help)
-    screen.insstr(LINES - 1 - row, 0, key, curses.A_REVERSE)
+def parse_args():
+    parser = argparse.ArgumentParser('Battery - a simple CLI & headless rompler')
+    parser.add_argument('-b', '--bank-kit', action='store', dest='bank_kit', default='default')
+    return parser.parse_args()
+
+def init_mixer():
+    # We need to init mixer before pygame initializations, smaller buffer should avoid lags
+    pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
+    pygame.init()
+    pygame.mixer.set_num_channels(8 * len(KEYS)) # Get 8 channels for each key
+
+class LoopThread(threading.Thread):
+    def __init__(self):
+        threading.Thread.__init__(self)
+        self.loop = []
+        self.running = False
+
+    def run(self):
+        try:
+            self.loop.next()[1].play()
+        except StopIteration:
+            return
+
+        self.running = True
+        while self.running:
+            sleep_time, sample = self.loop.next()
+            time.sleep(sleep_time)
+            sample.play()
+
+    def stop(self):
+        self.running = False
 
 
-def tray_msg(msg, row=0, style=0):
-    screen.addstr(LINES - 2 - row, 0, msg.ljust(COLS - 1), style)
 
-for key, help in reversed((('SPACE', 'change bank'), ('w', 'reverse mode'), ('q', 'exit'))):
-    help_item(key, help)
+if __name__ == "__main__":
+    init_mixer()
+    args = parse_args()
 
-screen.addstr(0, 0, 'Battery v%s - a simple rompler'.center(COLS) % VERSION, curses.A_BOLD)
-bank_flash(curr_bank_nr)
+    banks_iter = load_banks(args.bank_kit)
+    if not banks_iter:
+        sys.exit('Can\'t load bank kit file "%s"' % args.bank_kit)
 
-while True:
-    event = screen.getch()
-    if event in (ord('q'), 27): #q or ESC
-        break
-    elif event == ord(' '):
-        curr_bank = banks_iter.next()
-        curr_bank_nr += 1 if curr_bank_nr < len(banks) else -(len(banks) - 1)
-        bank_flash(curr_bank_nr)
-    elif event == ord('w'):
-        reverse = not reverse
-        tray_msg('reverse mode' if reverse else '', style=curses.A_BOLD)
-    for key, code in KEYS.iteritems():
-        if event == code:
+    bank_desc, bank_samples, bank_nr = banks_iter.next()
+
+    cui = cui.CUI(VERSION)
+    cui.show_bank(bank_desc, bank_nr)
+
+    LOOP_recording = False
+    LOOPS = []
+
+    t_prev = None
+    current_loop = None
+
+    while True:
+        event = cui.screen.getch()
+        t = time.time()
+
+        if event in (ord('q'), 27): #q or ESC
+            break
+
+        elif event == ord(' '): # switch bank on SPACE
+            bank_desc, bank_samples, bank_nr = banks_iter.next()
+            cui.show_bank(bank_desc, bank_nr)
+            continue
+
+        elif event == ord('r'): # start/stop recording new loop
+            if LOOP_recording is False: #start new loop
+                current_loop = LoopThread()
+                current_loop.daemon = True
+                LOOPS.append(current_loop)
+            else:
+                try:
+                    dummy = current_loop.loop[-1]
+                except IndexError:
+                    del(LOOPS[-1])
+                    LOOP_recording = not LOOP_recording
+                    current_loop = None
+                    cui.tray_msg("Recording: %s" % LOOP_recording)
+                    continue
+
+                # set the wait "before first sample" to time between last "sound" and "end recording"
+                current_loop.loop[0][0] = t - t_prev
+
+                current_loop.loop = itertools.cycle(current_loop.loop)
+                current_loop.start()
+            LOOP_recording = not LOOP_recording
+            cui.tray_msg("Recording: %s" % LOOP_recording)
+
+        elif event == ord('p'): # stop & delete last loop
             try:
-                curr_bank[key][int(reverse)].play()
-            except KeyError:
-                tray_msg('No sample defined for "%s" key\n' % key, row=1, style=curses.A_DIM)
+                LOOPS[-1].stop()
+                del(LOOPS[-1])
+            except IndexError:
+                LOOPS = []
 
-# This should somehow restore terminal back, but it doesn't work all the time.
-# Call "reset" in your shell if you need to
-curses.endwin()
+        try:
+            key = KEYS[event]
+            try:
+                sample = bank_samples[key]
+                sample.play()
+                if LOOP_recording:
+                    current_loop.loop.append([t-t_prev, sample])
+                t_prev = t
+            except KeyError:
+                cui.tray_msg('No sample defined for "%s" key\n' % key, row=1, style=curses.A_DIM)
+        except KeyError:
+            pass
+
+    # This should somehow restore terminal back, but it doesn't work all the time.
+    # Call "reset" in your shell if you need to
+    curses.endwin()
+    sys.exit(0)
