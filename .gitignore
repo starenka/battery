@@ -5,3 +5,4 @@ samples/*/*wav_r.wav
 samples/dl/*
 samples/nonfree/*
 
+.venv
