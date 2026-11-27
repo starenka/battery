@@ -33,13 +33,13 @@ class LoopThread(threading.Thread):
 
     def run(self):
         try:
-            self.loop.next()[1].play()
+            next(self.loop)[1].play()
         except StopIteration:
             return
 
         self.running = True
         while self.running:
-            sleep_time, sample = self.loop.next()
+            sleep_time, sample = next(self.loop)
             time.sleep(sleep_time)
             sample.play()
 
@@ -56,7 +56,7 @@ if __name__ == "__main__":
     if not banks_iter:
         sys.exit('Can\'t load bank kit file "%s"' % args.bank_kit)
 
-    bank_desc, bank_samples, bank_nr = banks_iter.next()
+    bank_desc, bank_samples, bank_nr = next(banks_iter)
 
     cui = cui.CUI(VERSION)
     cui.show_bank(bank_desc, bank_nr)
@@ -72,7 +72,7 @@ if __name__ == "__main__":
             break
 
         elif event == ord(' '): # switch bank on SPACE
-            bank_desc, bank_samples, bank_nr = banks_iter.next()
+            bank_desc, bank_samples, bank_nr = next(banks_iter)
             cui.show_bank(bank_desc, bank_nr)
             continue
 

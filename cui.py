@@ -23,7 +23,7 @@ class CUI(object):
 
     def show_bank(self, bank, bank_nr):
         self.screen.addstr(1, 0, 'Bank: #%s' % (str(bank_nr).zfill(2)), curses.A_REVERSE)
-        for line, kv in enumerate(sorted(bank.iteritems()), 4):
+        for line, kv in enumerate(sorted(bank.items()), 4):
             self.screen.insstr(line, 0, '%s%s' % (' ' * (7 - len(kv[0])), kv[1]['sample'][:-4].ljust(self.COLS - 1)))
             self.screen.insstr(line, 0, kv[0], curses.A_REVERSE)
 

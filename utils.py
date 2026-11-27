@@ -1,6 +1,5 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-from __future__ import division
 import os, itertools, json, wave, audioop
 
 from pygame.mixer import Sound
@@ -17,15 +16,13 @@ def reverse_wav_file(file_path):
     if os.path.exists(reversed_file):
         return reversed_file
 
-    with open(reversed_file, 'w') as fr:
-        f = wave.open(file_path)
-        frames = f.getnframes()
-        data = f.readframes(frames)
-        reversed = audioop.reverse(data, 2) # '2' is the sample width
-        fr = wave.open(fr)
-        # Must set params but leave # of frames empty
-        fr.setparams((2, 2, 44100, '', 'NONE', 'not compressed'))
-        fr.writeframesraw(reversed)
+    with wave.open(file_path, 'rb') as f:
+        params = f.getparams()
+        data = f.readframes(params.nframes)
+    reversed = audioop.reverse(data, params.sampwidth)
+    with wave.open(reversed_file, 'wb') as fr:
+        fr.setparams(params)
+        fr.writeframes(reversed)
     return reversed_file
 
 
@@ -47,13 +44,14 @@ def load_banks(bank_kit):
     fname = os.path.join(BASE_DIR, 'banks', '%s.json' % bank_kit)
 
     try:
-        banks = json.load(open(fname))
+        with open(fname) as fh:
+            banks = json.load(fh)
 
         iter_data = []
         for i, bank in enumerate(banks, 1):
-            bank_data = {key: _make_samples(slot) for key, slot in bank.iteritems() if slot['sample']}
+            bank_data = {key: _make_samples(slot) for key, slot in bank.items() if slot['sample']}
             iter_data.append((bank, bank_data, i))
 
         return itertools.cycle(iter_data)
-    except IOError, e:
+    except IOError:
         return None
